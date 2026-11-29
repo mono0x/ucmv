@@ -43,11 +43,14 @@ Run `cargo clippy --all-targets --all-features -- -D warnings` separately.
 ## Releasing
 
 Run the **Release** workflow manually on `main` after its push CI run succeeds.
-It uses cargo-release to update `Cargo.toml` and `Cargo.lock` to
-`0.YYYYMMDD.<run_number>`, using the initial workflow run date in Asia/Tokyo.
-The version commit and tag are pushed atomically to `main`. The workflow uses
-`GITHUB_TOKEN`, which must be allowed to push to `main` under the repository's
-branch rules. No GitHub App is required.
+Its `push` job updates `Cargo.toml` and `Cargo.lock` to
+`0.YYYYMMDD.<run_number>` with `sed` and `awk`, using the initial workflow run
+date in Asia/Tokyo, and pushes the version commit and tag atomically to `main`.
+The job runs in the `release` environment, which holds the
+`RELEASE_APP_CLIENT_ID` variable and the `RELEASE_APP_PRIVATE_KEY` secret of a
+GitHub App installed on this repository, and runs no third-party tool after
+creating the App token. The App needs Contents write permission and must be
+allowed to push to `main` under the repository's branch rules.
 
 The reusable build workflow checks out the tag and builds binaries for Linux
 x86_64 and macOS x86_64/ARM64 without write access to the repository. A separate
