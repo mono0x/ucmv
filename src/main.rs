@@ -21,8 +21,9 @@ fn run(
     }
 
     for op in &ops {
-        println!("{} -> {}", op.src_path().display(), op.dst_path().display());
-        if let Err(e) = check_op(op) {
+        println!("{} -> {}", op.from.display(), op.to.display());
+        // execute_op reports the conflict itself.
+        if !notest && let Err(e) = check_op(op) {
             eprintln!("Error: {e}");
         }
     }
@@ -123,9 +124,8 @@ mod tests {
 
         // On macOS, NFC and NFD resolve to the same inode, so there is no conflict to test.
         let op = rename::RenameOp {
-            dir: dir.path().to_path_buf(),
-            from: format!("{GA_NFD}.txt").into(),
-            to: format!("{GA_NFC}.txt").into(),
+            from: nfd_path.clone(),
+            to: nfc_path.clone(),
         };
         #[cfg(not(target_os = "macos"))]
         {
@@ -166,6 +166,41 @@ mod tests {
         let names = ls(dir.path());
         assert_eq!(names.len(), 1);
         assert_normalized(&names[0], Form::Nfd);
+    }
+
+    // --notest: the link itself must be renamed even when its target does not exist
+    #[test]
+    fn execute_renames_dangling_symlink() {
+        let dir = tempdir();
+        std::os::unix::fs::symlink("missing", dir.path().join(GA_NFD)).unwrap();
+
+        run(&[dir.path().to_path_buf()], Form::Nfc, true, false).unwrap();
+
+        assert_eq!(ls(dir.path()), vec![GA_NFC]);
+    }
+
+    // A symlink at the destination must not be overwritten, whether it is dangling or shares its
+    // target with the source. ASCII names keep the two entries distinct on macOS as well.
+    #[test]
+    fn execute_does_not_overwrite_symlink() {
+        let dir = tempdir();
+        fs::write(dir.path().join("target"), "").unwrap();
+
+        for target in ["missing", "target"] {
+            let from = dir.path().join(format!("{target}-from"));
+            let to = dir.path().join(format!("{target}-to"));
+            std::os::unix::fs::symlink("target", &from).unwrap();
+            std::os::unix::fs::symlink(target, &to).unwrap();
+
+            let op = rename::RenameOp {
+                from: from.clone(),
+                to: to.clone(),
+            };
+
+            assert!(execute_op(&op).is_err());
+            assert!(from.is_symlink());
+            assert_eq!(fs::read_link(&to).unwrap(), std::path::Path::new(target));
+        }
     }
 
     // --notest: already-normalized files must be left unchanged

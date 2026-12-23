@@ -1,22 +1,13 @@
-use std::path::{Path, PathBuf};
+use std::fs::Metadata;
+use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
 use walkdir::WalkDir;
 
 use crate::norm::{Form, convert};
 
 pub struct RenameOp {
-    pub dir: PathBuf,
-    pub from: std::ffi::OsString,
-    pub to: std::ffi::OsString,
-}
-
-impl RenameOp {
-    pub fn src_path(&self) -> PathBuf {
-        self.dir.join(&self.from)
-    }
-
-    pub fn dst_path(&self) -> PathBuf {
-        self.dir.join(&self.to)
-    }
+    pub from: PathBuf,
+    pub to: PathBuf,
 }
 
 pub fn collect_ops(paths: &[PathBuf], form: Form, recursive: bool) -> Vec<RenameOp> {
@@ -30,63 +21,51 @@ pub fn collect_ops(paths: &[PathBuf], form: Form, recursive: bool) -> Vec<Rename
             .contents_first(true)
         {
             let Ok(entry) = entry else { continue };
-            let Some(file_name) = entry.file_name().to_str() else {
+            let Some(converted) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| convert(name, form))
+            else {
                 continue;
             };
-            let converted = convert(file_name, form);
-            if converted == file_name {
-                continue;
-            }
-            let dir = entry
-                .path()
-                .parent()
-                .expect("walkdir min_depth(1) guarantees a parent")
-                .to_path_buf();
-            ops.push(RenameOp {
-                dir,
-                from: entry.file_name().to_owned(),
-                to: converted.into(),
-            });
+            let from = entry.into_path();
+            let to = from.with_file_name(converted);
+            ops.push(RenameOp { from, to });
         }
     }
 
     ops
 }
 
-fn same_inode(a: &Path, b: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    match (a.metadata(), b.metadata()) {
-        (Ok(ma), Ok(mb)) => ma.ino() == mb.ino(),
-        _ => false,
-    }
+fn same_inode(a: &Metadata, b: &Metadata) -> bool {
+    a.dev() == b.dev() && a.ino() == b.ino()
 }
 
-pub fn check_op(op: &RenameOp) -> anyhow::Result<()> {
-    let from = op.src_path();
-    let to = op.dst_path();
-    if to.exists() && !same_inode(&from, &to) {
-        anyhow::bail!("destination already exists: {}", to.display());
+/// Returns whether the destination name already resolves to the source file itself.
+pub fn check_op(op: &RenameOp) -> anyhow::Result<bool> {
+    // Inspect the entries themselves: following symlinks would miss a dangling link at the
+    // destination and treat two links to the same target as one entry.
+    let Ok(to) = op.to.symlink_metadata() else {
+        return Ok(false);
+    };
+    if !same_inode(&op.from.symlink_metadata()?, &to) {
+        anyhow::bail!("destination already exists: {}", op.to.display());
     }
-    Ok(())
+    Ok(true)
 }
 
 pub fn execute_op(op: &RenameOp) -> anyhow::Result<()> {
-    check_op(op)?;
-
-    let from = op.src_path();
-    let to = op.dst_path();
-
     // On APFS, NFC and NFD names resolve to the same inode, so rename(nfd, nfc) is a no-op.
     // Use a temporary file as an intermediate step, following the same approach as convmv.
-    if same_inode(&from, &to) {
+    if check_op(op)? {
         let tmp = (1u32..)
-            .map(|i| op.dir.join(format!("ucmvtmp{i}")))
-            .find(|p| !p.exists())
+            .map(|i| op.from.with_file_name(format!("ucmvtmp{i}")))
+            .find(|p| p.symlink_metadata().is_err())
             .expect("the ucmvtmpN candidate range is unbounded");
-        std::fs::rename(&from, &tmp)?;
-        std::fs::rename(&tmp, &to)?;
+        std::fs::rename(&op.from, &tmp)?;
+        std::fs::rename(&tmp, &op.to)?;
     } else {
-        std::fs::rename(&from, &to)?;
+        std::fs::rename(&op.from, &op.to)?;
     }
 
     Ok(())

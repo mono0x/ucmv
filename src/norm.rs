@@ -1,4 +1,4 @@
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::{UnicodeNormalization, is_nfc, is_nfd};
 
 #[derive(Copy, Clone, Debug)]
 pub enum Form {
@@ -6,9 +6,10 @@ pub enum Form {
     Nfd,
 }
 
-pub fn convert(name: &str, form: Form) -> String {
+/// Returns `None` if `name` is already in `form`.
+pub fn convert(name: &str, form: Form) -> Option<String> {
     match form {
-        Form::Nfc => name.nfc().collect(),
-        Form::Nfd => name.nfd().collect(),
+        Form::Nfc => (!is_nfc(name)).then(|| name.nfc().collect()),
+        Form::Nfd => (!is_nfd(name)).then(|| name.nfd().collect()),
     }
 }
