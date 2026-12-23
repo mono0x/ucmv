@@ -10,9 +10,14 @@ pub struct RenameOp {
     pub to: PathBuf,
 }
 
-pub fn collect_ops(paths: &[PathBuf], form: Form, recursive: bool) -> Vec<RenameOp> {
+pub fn collect_ops(
+    paths: &[PathBuf],
+    form: Form,
+    recursive: bool,
+) -> (Vec<RenameOp>, Vec<anyhow::Error>) {
     let max_depth = if recursive { usize::MAX } else { 1 };
     let mut ops = Vec::new();
+    let mut errors = Vec::new();
 
     for path in paths {
         for entry in WalkDir::new(path)
@@ -20,7 +25,13 @@ pub fn collect_ops(paths: &[PathBuf], form: Form, recursive: bool) -> Vec<Rename
             .max_depth(max_depth)
             .contents_first(true)
         {
-            let Ok(entry) = entry else { continue };
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(e) => {
+                    errors.push(e.into());
+                    continue;
+                }
+            };
             let Some(converted) = entry
                 .file_name()
                 .to_str()
@@ -34,11 +45,15 @@ pub fn collect_ops(paths: &[PathBuf], form: Form, recursive: bool) -> Vec<Rename
         }
     }
 
-    ops
+    (ops, errors)
 }
 
 fn same_inode(a: &Metadata, b: &Metadata) -> bool {
     a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+fn already_exists(op: &RenameOp) -> anyhow::Error {
+    anyhow::anyhow!("destination already exists: {}", op.to.display())
 }
 
 /// Returns whether the destination name already resolves to the source file itself.
@@ -49,7 +64,7 @@ pub fn check_op(op: &RenameOp) -> anyhow::Result<bool> {
         return Ok(false);
     };
     if !same_inode(&op.from.symlink_metadata()?, &to) {
-        anyhow::bail!("destination already exists: {}", op.to.display());
+        return Err(already_exists(op));
     }
     Ok(true)
 }
@@ -58,15 +73,35 @@ pub fn execute_op(op: &RenameOp) -> anyhow::Result<()> {
     // On APFS, NFC and NFD names resolve to the same inode, so rename(nfd, nfc) is a no-op.
     // Use a temporary file as an intermediate step, following the same approach as convmv.
     if check_op(op)? {
-        let tmp = (1u32..)
-            .map(|i| op.from.with_file_name(format!("ucmvtmp{i}")))
-            .find(|p| p.symlink_metadata().is_err())
-            .expect("the ucmvtmpN candidate range is unbounded");
-        std::fs::rename(&op.from, &tmp)?;
-        std::fs::rename(&tmp, &op.to)?;
+        rename_via_tmp(op)?;
     } else {
         std::fs::rename(&op.from, &op.to)?;
     }
 
     Ok(())
+}
+
+pub fn rename_via_tmp(op: &RenameOp) -> anyhow::Result<()> {
+    let tmp = (1u32..)
+        .map(|i| op.from.with_file_name(format!("ucmvtmp{i}")))
+        .find(|p| p.symlink_metadata().is_err())
+        .expect("the ucmvtmpN candidate range is unbounded");
+    std::fs::rename(&op.from, &tmp)?;
+
+    // If the destination is still there, it is a separate hard link to the same file, and
+    // rename(tmp, to) would succeed without removing tmp.
+    let result = if op.to.symlink_metadata().is_ok() {
+        Err(already_exists(op))
+    } else {
+        std::fs::rename(&tmp, &op.to).map_err(Into::into)
+    };
+
+    result.map_err(|e| match std::fs::rename(&tmp, &op.from) {
+        Ok(()) => e,
+        Err(restore) => anyhow::anyhow!(
+            "{e}; failed to restore {} from {}: {restore}",
+            op.from.display(),
+            tmp.display()
+        ),
+    })
 }

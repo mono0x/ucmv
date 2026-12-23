@@ -28,4 +28,4 @@ The integration test `execute_does_not_overwrite_existing_file` in `src/main.rs`
 
 ### Batch error handling
 
-`run()` in `src/main.rs` prints per-op errors to stderr and keeps going rather than aborting the batch. Follow that pattern for new failure modes; don't propagate a single rename failure up through `?`.
+`run()` in `src/main.rs` prints per-op errors to stderr and keeps going rather than aborting the batch, then returns an error at the end so the exit status is 1. Follow that pattern for new failure modes; don't propagate a single rename failure up through `?`.

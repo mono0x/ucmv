@@ -20,6 +20,8 @@ Options:
 
 By default, `ucmv` runs in dry-run mode and only prints what would be renamed. Pass `--notest` to apply the changes.
 
+If a path cannot be read or a file cannot be renamed, `ucmv` reports the error, continues with the rest, and exits with status 1. A dry run does the same for conflicts it finds.
+
 ## Examples
 
 Preview which files would be renamed:

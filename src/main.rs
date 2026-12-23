@@ -13,31 +13,39 @@ fn run(
     notest: bool,
     recursive: bool,
 ) -> anyhow::Result<()> {
-    let ops = collect_ops(paths, form, recursive);
+    let (ops, walk_errors) = collect_ops(paths, form, recursive);
 
-    if ops.is_empty() {
-        println!("No files to rename.");
-        return Ok(());
+    let mut error_count = 0usize;
+    let mut report = |e: &anyhow::Error| {
+        eprintln!("Error: {e:#}");
+        error_count += 1;
+    };
+
+    for e in &walk_errors {
+        report(e);
     }
 
     for op in &ops {
         println!("{} -> {}", op.from.display(), op.to.display());
         // execute_op reports the conflict itself.
         if !notest && let Err(e) = check_op(op) {
-            eprintln!("Error: {e}");
+            report(&e);
         }
     }
 
-    if notest {
+    if ops.is_empty() {
+        println!("No files to rename.");
+    } else if notest {
         for op in &ops {
             if let Err(e) = execute_op(op) {
-                eprintln!("Error: {e}");
+                report(&e);
             }
         }
     } else {
         println!("No files renamed. Use --notest to rename files.");
     }
 
+    anyhow::ensure!(error_count == 0, "{error_count} error(s) occurred");
     Ok(())
 }
 
@@ -99,16 +107,16 @@ mod tests {
         assert!(!names[0].contains(GA_NFC));
     }
 
-    // dry-run: must not panic even when a conflict exists
+    // dry-run: a conflict must be reported as a failure
     #[test]
     fn dry_run_reports_conflict() {
         let dir = tempdir();
         fs::write(dir.path().join(format!("{GA_NFD}.txt")), "nfd").unwrap();
-        // On macOS this overwrites the same file, but still verifies no panic occurs
+        // On macOS this overwrites the same file, so there is no conflict to report.
         fs::write(dir.path().join(format!("{GA_NFC}.txt")), "nfc").unwrap();
 
         let result = run(&[dir.path().to_path_buf()], Form::Nfc, false, false);
-        assert!(result.is_ok());
+        assert_eq!(result.is_err(), cfg!(not(target_os = "macos")));
     }
 
     // When an NFC file with a different inode already exists, execute_op must return an error
@@ -201,6 +209,45 @@ mod tests {
             assert!(from.is_symlink());
             assert_eq!(fs::read_link(&to).unwrap(), std::path::Path::new(target));
         }
+    }
+
+    // A separate hard link at the destination is a conflict, and no temporary file may remain.
+    #[test]
+    fn execute_does_not_overwrite_hard_link() {
+        let dir = tempdir();
+        let from = dir.path().join("from");
+        let to = dir.path().join("to");
+        fs::write(&from, "").unwrap();
+        fs::hard_link(&from, &to).unwrap();
+
+        assert!(execute_op(&rename::RenameOp { from, to }).is_err());
+
+        assert_eq!(ls(dir.path()), vec!["from", "to"]);
+    }
+
+    // When the second rename fails, the original name must be restored.
+    #[test]
+    fn rename_via_tmp_restores_name_on_failure() {
+        let dir = tempdir();
+        let from = dir.path().join("from");
+        let to = dir.path().join("missing").join("to");
+        fs::write(&from, "").unwrap();
+
+        assert!(rename::rename_via_tmp(&rename::RenameOp { from, to }).is_err());
+
+        assert_eq!(ls(dir.path()), vec!["from"]);
+    }
+
+    // A path that cannot be read must fail the run without stopping the remaining renames.
+    #[test]
+    fn missing_path_fails_after_processing_the_rest() {
+        let dir = tempdir();
+        fs::write(dir.path().join(GA_NFD), "").unwrap();
+
+        let paths = [dir.path().join("missing"), dir.path().to_path_buf()];
+        assert!(run(&paths, Form::Nfc, true, false).is_err());
+
+        assert_eq!(ls(dir.path()), vec![GA_NFC]);
     }
 
     // --notest: already-normalized files must be left unchanged
