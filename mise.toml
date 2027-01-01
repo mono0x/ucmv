@@ -1,10 +1,10 @@
 [tools]
-dprint = "0.63.0"
+dprint = "0.67.1"
 hk = "2.19.0"
 "github:jdx/arbitre" = "3.1.0"
 "github:secretlint/secretlint" = { version = "v15.2.0", bin = "secretlint" }
-rust = "1.99.1"
-shellcheck = "0.11.0"
+rust = "1.100.1"
+shellcheck = "0.12.0"
 
 [settings]
 lockfile = true
