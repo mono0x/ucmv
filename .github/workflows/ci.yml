@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.11
       - run: |
           rustup component add clippy rustfmt
       - run: |
@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@v5.6.2
         with:
-          version: 2026.12.10
+          version: 2026.12.11
           # The Intel macOS runner cannot install hk, so test jobs install only Rust.
           install_args: rust
       - name: Add Rust target
