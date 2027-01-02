@@ -94,9 +94,19 @@ jobs:
           ' Cargo.lock > "$RUNNER_TEMP/Cargo.lock"
           mv "$RUNNER_TEMP/Cargo.lock" Cargo.lock
           test "$(git diff --numstat)" = "$(printf '1\t1\tCargo.lock\n1\t1\tCargo.toml')"
-          git config user.name 'github-actions[bot]'
-          git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git commit --all --message "Bump version to $version"
-          git tag "$RELEASE_TAG"
-          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
-            push --atomic origin HEAD:refs/heads/main "refs/tags/$RELEASE_TAG"
+          api="repos/$GITHUB_REPOSITORY/git"
+          fields=()
+          for file in Cargo.toml Cargo.lock; do
+            fields+=(-f "tree[][path]=$file" -f 'tree[][mode]=100644' -f 'tree[][type]=blob'
+              -f "tree[][content]=$(<"$file")"$'\n')
+          done
+          tree=$(gh api "$api/trees" -f base_tree="$(git rev-parse 'HEAD^{tree}')" "${fields[@]}" --jq .sha)
+          git add Cargo.toml Cargo.lock
+          test "$tree" = "$(git write-tree)"
+          commit=$(gh api "$api/commits" -f message="Bump version to $version" \
+            -f tree="$tree" -f "parents[]=$GITHUB_SHA" \
+            --jq 'select(.verification.verified) | .sha')
+          test -n "$commit"
+          git_auth=(git -c credential.helper= -c 'credential.helper=!gh auth git-credential')
+          "${git_auth[@]}" fetch --no-tags origin "$commit"
+          "${git_auth[@]}" push --atomic origin "$commit:refs/heads/main" "$commit:refs/tags/$RELEASE_TAG"

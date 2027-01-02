@@ -57,7 +57,9 @@ It creates and detaches one disk at a time.
 Run the **Release** workflow manually on `main` after its push CI run succeeds.
 Its `push` job updates `Cargo.toml` and `Cargo.lock` to
 `0.YYYYMMDD.<run_number>` with `sed` and `awk`, using the initial workflow run
-date in Asia/Tokyo, and pushes the version commit and tag atomically to `main`.
+date in Asia/Tokyo. It uses the GitHub App to create a signed commit through
+the GitHub REST API, checks the signature verification result, and pushes
+the commit to `main` and the tag in one atomic operation.
 The job runs in the `release` environment, which holds the
 `RELEASE_APP_CLIENT_ID` variable and the `RELEASE_APP_PRIVATE_KEY` secret of a
 GitHub App installed on this repository, and runs no third-party tool after
