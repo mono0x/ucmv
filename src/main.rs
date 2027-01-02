@@ -63,7 +63,6 @@ fn main() -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use std::fs;
-    use unicode_normalization::IsNormalized;
 
     // NFD: U+304B + U+3099 (decomposed form of が)
     const GA_NFD: &str = "\u{304B}\u{3099}";
@@ -84,14 +83,71 @@ mod tests {
     }
 
     fn assert_normalized(name: &str, form: Form) {
-        let result = match form {
-            Form::Nfc => unicode_normalization::is_nfc_quick(name.chars()),
-            Form::Nfd => unicode_normalization::is_nfd_quick(name.chars()),
+        let normalized = match form {
+            Form::Nfc => unicode_normalization::is_nfc(name),
+            Form::Nfd => unicode_normalization::is_nfd(name),
         };
-        assert!(
-            result != IsNormalized::No,
-            "expected {form:?} name, got: {name:?}"
-        );
+        assert!(normalized, "expected {form:?} name, got: {name:?}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "run with mise run test-filesystems on exFAT"]
+    fn exfat_rejects_renames() {
+        assert_renames_rejected("exfat", "exFAT");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "run with mise run test-filesystems on FAT32"]
+    fn fat32_rejects_renames() {
+        assert_renames_rejected("msdos", "FAT");
+    }
+
+    #[cfg(target_os = "macos")]
+    fn assert_renames_rejected(filesystem: &str, label: &str) {
+        use std::process::Command;
+
+        let dir = tempdir();
+        let root = dir.path();
+        let volume = nix::sys::statfs::statfs(root).unwrap();
+        assert_eq!(volume.filesystem_type_name(), filesystem);
+        let file = root.join(GA_NFD);
+        fs::write(&file, "original").unwrap();
+        let status = Command::new("/usr/bin/xattr")
+            .args(["-w", "com.ucmv.test", "metadata"])
+            .arg(&file)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let before = ls(root);
+        assert!(before.contains(&GA_NFD.to_owned()));
+        assert!(before.contains(&format!("._{GA_NFD}")));
+
+        let paths = [root.to_path_buf()];
+        let (ops, errors) = collect_ops(&paths, Form::Nfc, false);
+        assert!(errors.is_empty());
+        assert!(ops.iter().any(|op| op.from == file));
+        for op in &ops {
+            let error = check_op(op).unwrap_err();
+            assert!(
+                error.to_string().contains(&format!("macOS {label}:")),
+                "{error}"
+            );
+        }
+        for execute in [false, true] {
+            assert!(run(&paths, Form::Nfc, execute, false).is_err());
+            run(&paths, Form::Nfd, execute, false).unwrap();
+            assert_eq!(ls(root), before);
+            assert_eq!(fs::read_to_string(&file).unwrap(), "original");
+            let attr = Command::new("/usr/bin/xattr")
+                .args(["-p", "com.ucmv.test"])
+                .arg(&file)
+                .output()
+                .unwrap();
+            assert!(attr.status.success());
+            assert_eq!(attr.stdout, b"metadata\n");
+        }
     }
 
     // dry-run: files must not be renamed

@@ -22,6 +22,11 @@ By default, `ucmv` runs in dry-run mode and only prints what would be renamed. P
 
 If a path cannot be read or a file cannot be renamed, `ucmv` reports the error, continues with the rest, and exits with status 1. A dry run does the same for conflicts it finds.
 
+On macOS, ucmv reports an error for each proposed rename on FAT or exFAT, including
+during a dry run. macOS lists these filenames in decomposed form even after
+an NFC rename. Renaming the accompanying AppleDouble files can also create
+extra files with a `._._` prefix. Entries that need no change are skipped.
+
 ## Examples
 
 Preview which files would be renamed:
@@ -41,6 +46,11 @@ ucmv --nfc --notest -r ./photos
 Install the tools and Git hook with `mise install` and `hk install`. Run
 `hk check --all` to check the repository, or `hk fix` to format changed files.
 Run `cargo clippy --all-targets --all-features -- -D warnings` separately.
+
+On macOS, run `mise run test-filesystems` to test on temporary 128 MiB RAM
+disks. The task runs the regular tests on APFS and case-sensitive APFS, then
+checks that ucmv rejects exFAT and FAT32 renames without changing filenames or contents.
+It creates and detaches one disk at a time.
 
 ## Releasing
 

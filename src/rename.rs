@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+use anyhow::Context;
 use std::fs::Metadata;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
@@ -58,6 +60,26 @@ fn already_exists(op: &RenameOp) -> anyhow::Error {
 
 /// Returns whether the destination name already resolves to the source file itself.
 pub fn check_op(op: &RenameOp) -> anyhow::Result<bool> {
+    // macOS lists FAT and exFAT names in decomposed form even after an NFC rename.
+    // Renaming AppleDouble entries there can also create nested ._._ files.
+    #[cfg(target_os = "macos")]
+    {
+        let parent = op.from.parent().context("missing source directory")?;
+        let volume = nix::sys::statfs::statfs(parent)
+            .with_context(|| format!("cannot identify filesystem for {}", parent.display()))?;
+        let filesystem = match volume.filesystem_type_name() {
+            "exfat" => Some("exFAT"),
+            "msdos" => Some("FAT"),
+            _ => None,
+        };
+        if let Some(name) = filesystem {
+            anyhow::bail!(
+                "cannot safely rename files on macOS {name}: {}",
+                op.from.display()
+            );
+        }
+    }
+
     // Inspect the entries themselves: following symlinks would miss a dangling link at the
     // destination and treat two links to the same target as one entry.
     let Ok(to) = op.to.symlink_metadata() else {

@@ -9,3 +9,7 @@ shellcheck = "0.12.0"
 [settings]
 lockfile = true
 lockfile_platforms = ["linux-x64", "macos-x64", "macos-arm64"]
+
+[tasks.test-filesystems]
+description = "Test renames on temporary APFS, APFSX, exFAT and FAT32 RAM disks"
+run = "python3 scripts/test-filesystems.py"
